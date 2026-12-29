@@ -93,7 +93,7 @@ dialog a{color:var(--gold)}
 #musicToggle[aria-pressed=false] .tune{opacity:.68}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
-<meta name="yuch-version" content="1.4-a6e1c73f2b">
+<meta name="yuch-version" content="1.5-23e18f662c">
 <meta name="theme-color" content="#071d30"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Ёлочка">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png"><link rel="icon" type="image/png" sizes="16x16" href="./favicon-16.png"><link rel="shortcut icon" href="./favicon.ico"><link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
@@ -833,7 +833,9 @@ function prime(){
    noiseBuffer=audioContext.createBuffer(1,audioContext.sampleRate*2,audioContext.sampleRate);
    let a=noiseBuffer.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1;
   }
-  if(audioContext.state!=='running')audioContext.resume()?.catch(()=>{});
+  if(audioContext.state!=='running'){
+   audioContext.resume()?.then?.(startDecoded,()=>{if(wanted())playDirect()})
+  }
   // Schedule a single silent sample during the gesture, including in iOS standalone mode.
   if(!unlockQueued&&audioContext.createBuffer){
    const kick=audioContext.createBufferSource();
@@ -1109,9 +1111,6 @@ const music=el('music'),musicToggle=el('musicToggle');
 let musicOn=true,musicStarted=false,backing=null,finalBell=null,ringing=null;
 const songLevel=.40;
 let softUntil=0,softRatio=1,volumeHandle=0;
-let attempt=0,checkTimer=0,requestedAt=0,needsTap=false,playConfirmed=false;
-let decodedSong=null,songSource=null,sourceStart=0,savedOffset=0;
-let bellVersion=0,loadingBell=null,unlockQueued=false;
 // Only the music bus is attenuated. Overlapping effects share a single smooth return.
 function soften(duration,ratio){
  if(backing&&audioContext){
@@ -1138,110 +1137,92 @@ function soften(duration,ratio){
  }
  fade()
 }
+// Prepare the track independently of the live output. Only a gesture may start it.
+let decodedSong=null,preparing=null,songSource=null,sourceStart=0,savedOffset=0;
+let bellVersion=0,loadingBell=null,unlockQueued=false,watchClock=0;
 function decodeEmbedded(ac,element){
  const src=element.src,raw=atob(src.slice(src.indexOf(',')+1)),bytes=new Uint8Array(raw.length);
  for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
- return ac.decodeAudioData(bytes.buffer)
+ return new Promise((ok,fail)=>ac.decodeAudioData(bytes.buffer,ok,fail)?.then?.(ok,fail))
+}
+function wanted(){return musicOn&&musicStarted&&!document.hidden}
+function prepareSong(engine){
+ if(!musicOn||preparing||decodedSong)return;
+ try{
+  const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+  const decoder=engine||(Offline&&new Offline(2,1,44100));
+  if(!decoder)return;
+  preparing=decodeEmbedded(decoder,music).then(track=>{
+   decodedSong=track;preparing=null;startDecoded()
+  },()=>{preparing=null;if(wanted())playDirect()})
+ }catch{preparing=null}
 }
 function connectSoundtrack(ac){
- const bus=ac.createGain();bus.gain.value=songLevel;bus.connect(ac.destination);
- try{ac.createMediaElementSource(music).connect(bus);backing=bus}catch{}
+ backing=ac.createGain();backing.gain.value=songLevel;backing.connect(ac.destination);
+ // The HTML player remains independent and can play even if Web Audio is suspended.
+ ac.addEventListener?.('statechange',()=>{if(ac.state==='running')startDecoded()});
+ try{loadingBell=decodeEmbedded(ac,chime).then(b=>finalBell=b).catch(()=>null)}catch{}
+}
+function playDirect(){
+ if(!wanted()||songSource)return;
  try{
-  loadingBell=decodeEmbedded(ac,chime).then(b=>finalBell=b).catch(()=>null)
+  music.muted=false;try{music.volume=songLevel}catch{}
+  if(savedOffset>0&&music.paused)try{music.currentTime=savedOffset}catch{}
+  // Calling play again within touchend is safe. Never interrupt a pending start.
+  music.play()?.catch(()=>{})
  }catch{}
 }
+function startDecoded(){
+ if(!wanted()||!decodedSong||!backing||songSource||audioContext.state!=='running')return;
+ try{
+  const src=audioContext.createBufferSource();
+  src.buffer=decodedSong;src.loop=true;src.connect(backing);
+  const offset=(music.paused?savedOffset:music.currentTime||savedOffset)%decodedSong.duration;
+  const now=audioContext.currentTime;
+  src.start(now,offset);sourceStart=now-offset;songSource=src;
+  if(!music.paused)music.pause();
+  // A stalled render clock can use the native player without changing the switch.
+  clearTimeout(watchClock);
+  watchClock=setTimeout(()=>{
+   if(wanted()&&songSource===src&&audioContext.currentTime===now){
+    stopSource();playDirect()
+   }
+  },400)
+ }catch{playDirect()}
+}
+function stopSource(){
+ clearTimeout(watchClock);
+ if(!songSource)return;
+ savedOffset=Math.max(0,audioContext.currentTime-sourceStart)%decodedSong.duration;
+ try{songSource.stop();songSource.disconnect()}catch{}
+ songSource=null
+}
+function pauseMusic(){
+ if(songSource)stopSource();
+ else if(!music.paused)savedOffset=music.currentTime||0;
+ music.pause()
+}
+function playMusic(release=false){
+ if(!musicOn||document.hidden)return;
+ musicStarted=true;
+ try{if(navigator.audioSession&&navigator.audioSession.type!=='playback')navigator.audioSession.type='playback'}catch{}
+ prime();
+ if(!preparing&&!decodedSong&&audioContext)prepareSong(audioContext);
+ if(audioContext?.state==='running')startDecoded();
+ if(songSource&&audioContext.state==='running')return;
+ if(!songSource||release){
+  if(songSource)stopSource();
+  playDirect()
+ }
+}
 function showMusicState(){
- const heard=musicOn&&!needsTap;
+ const heard=musicOn;
  musicToggle.setAttribute('aria-pressed',String(heard));
  const label=heard?'Выключить музыку':'Включить музыку';
  musicToggle.setAttribute('aria-label',label);musicToggle.title=label
 }
-function wanted(){return musicOn&&musicStarted&&!document.hidden}
-function running(){
- if(songSource)return audioContext.state==='running';
- if(music.paused||music.ended||(backing&&audioContext.state!=='running'))return false;
- // WebKit can clear paused while a play request is still blocked.
- return playConfirmed||Math.abs(music.currentTime-requestedAt)>.005
-}
-function confirmed(){
- if(!playConfirmed&&!songSource)verifySignal(attempt);
- playConfirmed=true;clearTimeout(checkTimer);
- if(needsTap){needsTap=false;showMusicState()}
-}
-function startBuffer(){
- if(!wanted()||songSource||!decodedSong||!backing)return;
- const src=audioContext.createBufferSource();src.buffer=decodedSong;src.loop=true;src.connect(backing);
- const offset=savedOffset%decodedSong.duration;
- music.pause();src.start(0,offset);songSource=src;
- sourceStart=audioContext.currentTime-offset;
- if(audioContext.state==='running')confirmed()
-}
-function pauseMusic(){
- ++attempt;clearTimeout(checkTimer);playConfirmed=false;
- if(songSource){
-  savedOffset=Math.max(0,audioContext.currentTime-sourceStart)%decodedSong.duration;
-  songSource.stop();songSource.disconnect();songSource=null
- }
- music.pause()
-}
-// The supplied song has no silence at its start. A WebKit player can also
-// advance its clock without feeding samples to a MediaElementAudioSourceNode.
-// Inspect only the first second on touch devices; remove the meter immediately.
-let decoding=null,signalChecked=false;
-function verifySignal(id){
- if(signalChecked||!backing||!audioContext.createAnalyser||!navigator.maxTouchPoints||music.currentTime>1.5)return;
- const meter=audioContext.createAnalyser();meter.fftSize=1024;
- const samples=new Float32Array(meter.fftSize);
- if(!meter.getFloatTimeDomainData)return;
- backing.connect(meter);let count=0;
- const check=()=>{
-  if(id!==attempt||!wanted()||songSource){backing.disconnect(meter);return}
-  meter.getFloatTimeDomainData(samples);
-  const signal=samples.some(value=>Math.abs(value)>.0001);
-  if(!signal&&++count<3){setTimeout(check,160);return}
-  backing.disconnect(meter);signalChecked=true;
-  if(!signal&&audioContext.state==='running')verifyStart(id,true)
- };
- setTimeout(check,180)
-}
-async function verifyStart(id,silent=false){
- if(id!==attempt||!wanted())return;
- if(!silent&&running()){confirmed();return}
- // Use the same Web Audio route as the ice effect if only media playback stalled.
- // Avoid decoding the full track on devices where ordinary streaming works.
- if(backing&&audioContext.state==='running'&&!songSource){
-  try{
-   if(!decoding)decoding=decodeEmbedded(audioContext,music);
-   const track=await decoding;
-   if(id!==attempt||!wanted())return;
-   if(!silent&&running()){confirmed();return}
-   savedOffset=silent?0:(music.currentTime||0);decodedSong=track;startBuffer()
-  }catch{decoding=null;decodedSong=null}
- }
- if(id!==attempt||!wanted())return;
- if(running()&&(!silent||songSource)){confirmed();return}
- if(silent)music.pause();
- // If all audio was declined, the very next gesture can start it directly.
- needsTap=true;showMusicState()
-}
-function playMusic(gesture=false){
- if(!musicOn||document.hidden)return;
- musicStarted=true;prime();
- if(running()){confirmed();return}
- if(!gesture&&!music.paused&&!needsTap&&!songSource)return;
- if(!backing&&!volumeHandle)music.volume=songLevel;
- const id=++attempt;clearTimeout(checkTimer);
- if(decodedSong)startBuffer();
- else{
-  if(gesture&&!music.paused)music.pause();
-  requestedAt=music.currentTime||0;playConfirmed=false;music.muted=false;
-  // Always make the call synchronously, inside the input handler.
-  try{music.play()?.catch(()=>{})}catch{}
- }
- checkTimer=setTimeout(()=>verifyStart(id),650)
-}
 function setMusic(on,activate=true){
- musicOn=on;needsTap=false;music.muted=!on;showMusicState();
+ musicOn=on;music.muted=!on;showMusicState();
  if(!on)pauseMusic();
  if(activate){
   try{localStorage.setItem('yuch.yolka.music',on?'1':'0')}catch{}
@@ -1251,10 +1232,10 @@ function setMusic(on,activate=true){
 function setupMusic(){
  try{musicOn=localStorage.getItem('yuch.yolka.music')!=='0'}catch{}
  setMusic(musicOn,false);
- musicToggle.onclick=()=>setMusic(needsTap||!musicOn);
+ musicToggle.onclick=()=>setMusic(!musicOn);
  // Some touch devices send touchstart first, others send pointerdown first.
  // Run before the tree captures the pointer. Ignore controls outside the canvas.
- let previous='';
+ if(musicOn)setTimeout(()=>prepareSong(),0);
  function activate(e){
   if(e.isPrimary===false||e.button>0||e.touches?.length>1)return;
   // Only grabbing the actual tree starts the scene. A later event in
@@ -1266,14 +1247,7 @@ function setupMusic(){
    if(!onPine(point.clientX,point.clientY))return
   }
   if(!musicOn){prime();return}
-  const prior=previous;previous=e.type;
-  if(running()){confirmed();return}
-  // Never cancel a successful touch call with its matching pointer event.
-  if(!music.paused&&e.pointerType==='touch'&&
-      ((e.type==='pointerdown'&&prior==='touchstart')||(e.type==='pointerup'&&prior==='touchend'))){
-   prime();return
-  }
-  playMusic(true)
+  playMusic(e.type==='touchend'||e.type==='pointerup'||e.type==='click'||e.type==='keydown')
  }
  for(const event of ['touchstart','touchend','pointerdown','pointerup','click']){
   stage.addEventListener(event,activate,{capture:true,passive:true})
@@ -1590,7 +1564,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
  -->
 <script id="yuch-pwa-loader">
 (()=>{
- const VERSION="1.4-a6e1c73f2b", REQUIRED=["./index.html"];
+ const VERSION="1.5-23e18f662c", REQUIRED=["./index.html"];
  const set=(state,text)=>{document.documentElement.dataset.yuchOffline=state;document.documentElement.dataset.yuchOfflineDetail=text;};
  const workerVersion=controller=>new Promise(resolve=>{if(!controller)return resolve(null);const ch=new MessageChannel();const timeout=setTimeout(()=>{ch.port1.close();resolve(null);},1000);ch.port1.onmessage=e=>{clearTimeout(timeout);ch.port1.close();resolve(e.data);};try{controller.postMessage('YUCH_VERSION',[ch.port2]);}catch(e){clearTimeout(timeout);resolve(null);}});
  async function verify(reg){
