@@ -38,8 +38,6 @@ h1,h2,p{margin:0;font-weight:400}
 @media(any-pointer:coarse){#hint span.touch{display:inline}#hint span.mouse{display:none}}
 #brand{bottom:max(calc(var(--bottom) + 7px),1.85%);font:13px/1.26 Book,sans-serif;letter-spacing:.03em}
 #brand span{font-size:12px;letter-spacing:.14em}
-#release{top:85%;font-size:clamp(15px,min(4.2vw,2.1vh),22px);opacity:0;transition:opacity 1s}
-[data-reminder=yes] #release{opacity:1}
 [data-state=holding] #hint,[data-state=falling] #hint,[data-state=success] #hint,[data-state=success] #brand{display:none}
 button{color:inherit;font:inherit;cursor:pointer;touch-action:manipulation;display:flex;align-items:center;justify-content:center;flex:none;margin:0;padding:0;outline-offset:4px;box-shadow:none;border:0;transition:background .22s,transform .2s,opacity .28s}
 button:active{transform:scale(.94)}
@@ -76,13 +74,13 @@ dialog a{color:var(--gold)}
  #musicToggle{width:40px;height:40px;top:calc(var(--top) + 6px)}
 }
 @media(max-height:530px) and (orientation:landscape){
- #lines,#lines.wish,#hint,#brand,#release,#actions{width:45%;left:max(4%,env(safe-area-inset-left));right:auto}
+ #lines,#lines.wish,#hint,#brand,#actions{width:45%;left:max(4%,env(safe-area-inset-left));right:auto}
  #lines,#lines.wish{top:19%;padding:0}
  #say,#lines.wish #say{font-size:min(8.7vh,4.55vw)}
  #aside,#lines.long #aside{font-size:min(3.9vw,6.9vh)}
  #lines.long #say{font-size:min(3.43vw,7.9vh)}
  #lines.wish #aside{font-size:min(2.35vw,4.68vh);line-height:1.32}
- #hint,#release{top:56%;font-size:15px;padding:7px;min-height:40px}
+ #hint{top:56%;font-size:15px;padding:7px;min-height:40px}
  #actions{bottom:20%;gap:7px}
  #share{height:43px;padding:0 11px;font-size:14px}
  .round{width:42px;height:42px}
@@ -95,7 +93,7 @@ dialog a{color:var(--gold)}
 #musicToggle[aria-pressed=false] .tune{opacity:.68}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
-<meta name="yuch-version" content="1.2-ba8cbfa555">
+<meta name="yuch-version" content="1.3-9a9d3e899b">
 <meta name="theme-color" content="#071d30"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Ёлочка">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png"><link rel="icon" type="image/png" sizes="16x16" href="./favicon-16.png"><link rel="shortcut icon" href="./favicon.ico"><link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
@@ -105,7 +103,6 @@ dialog a{color:var(--gold)}
 <canvas id="stage" tabindex="0" role="button" aria-label="Нажми и удерживай ёлку пальцем, мышью или клавишей пробела"></canvas>
 <header class="text" id="lines" aria-live="polite" aria-atomic="true"><h1 id="say">Подержи, пожалуйста!</h1><p id="aside">Я на секундочку.</p></header>
 <div id="hint" class="text"><svg viewBox="0 0 24 24"><path d="M7.5 9.5a5 5 0 1 1 7.8-1.6M10 15V6a1.6 1.6 0 0 1 3.2 0v5.3c.4-1.7 3.2-1.4 3.2.5.4-1.5 3.1-1 3.1.8 2-.4 2.7 1.3 2.3 3.4l-.9 4.1-2.2 2.2h-7.4l-6-6.7c-1.2-1.6.4-3.1 1.9-2.4L10 15Z"/></svg><span class="touch">Держи палец на ёлке</span><span class="mouse">Зажми и держи саму ёлку</span></div>
-<p class="text" id="release">Отпусти, когда надоест</p>
 <div class="text" id="brand">© Студия ЮЧ<br><span>2026</span></div>
 <button id="musicToggle" type="button" class="round" aria-label="Выключить музыку" title="Выключить музыку" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="tune"><path d="M9 17V6L20 3.4V14M9 9.3 20 6.7" stroke-width="1.9"/><ellipse cx="6.2" cy="17.6" rx="3.4" ry="2.6" fill="currentColor" stroke="none" transform="rotate(-21 6.2 17.6)"/><ellipse cx="17.2" cy="14.7" rx="3.4" ry="2.6" fill="currentColor" stroke="none" transform="rotate(-21 17.2 14.7)"/></g><g class="strike"><path d="M3 3l18 18" stroke="#102641" stroke-width="4.8"/><path d="M3 3l18 18" stroke-width="2"/></g></svg></button>
 <nav id="actions" aria-label="Поздравление">
@@ -902,7 +899,7 @@ function speech(a,b,final=false){
  if(!reduced){void lines.offsetWidth;lines.classList.add('fresh')}
 }
 function change(m,now){
- mode=ui.dataset.state=m;since=now;ui.dataset.reminder='';ui.dataset.finale='';
+ mode=ui.dataset.state=m;since=now;ui.dataset.finale='';
  if(m!=='holding')ui.dataset.scene=m;
  if(m==='idle')speech(TITLE,'Я на секундочку.');
  if(m==='falling')speech('Ой-ой-ой!','');
@@ -921,7 +918,6 @@ function update(now){
   speech(event.title,event.aside);
   loopSound(held);
   ui.dataset.scene=event.id;
-  if(held>14&&ui.dataset.reminder!=='yes')ui.dataset.reminder='yes';
   while(whichCue<cues.length&&cues[whichCue][0]<=held){
    const [when,name]=cues[whichCue++];if(held-when<.22)cue(name)
   }
@@ -1472,7 +1468,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
  -->
 <script id="yuch-pwa-loader">
 (()=>{
- const VERSION="1.2-ba8cbfa555", REQUIRED=["./index.html"];
+ const VERSION="1.3-9a9d3e899b", REQUIRED=["./index.html"];
  const set=(state,text)=>{document.documentElement.dataset.yuchOffline=state;document.documentElement.dataset.yuchOfflineDetail=text;};
  const workerVersion=controller=>new Promise(resolve=>{if(!controller)return resolve(null);const ch=new MessageChannel();const timeout=setTimeout(()=>{ch.port1.close();resolve(null);},1000);ch.port1.onmessage=e=>{clearTimeout(timeout);ch.port1.close();resolve(e.data);};try{controller.postMessage('YUCH_VERSION',[ch.port2]);}catch(e){clearTimeout(timeout);resolve(null);}});
  async function verify(reg){
